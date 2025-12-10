@@ -1,181 +1,183 @@
-# Proyecto 6 — Trading Pipeline (DM)
+# Proyecto Final — Trading Pipeline (Data Mining)
 
-Pipeline completo para ingesta, transformación y generación de features diarios para tres tickers financieros usando Docker, Postgres, Jupyter y un feature-builder en Python.
-
----
-
-## 📦 1. Requisitos
-
-- Docker + Docker Compose
-- Python 3 (solo si se prueba fuera de Docker)
-- Jupyter Notebook (corre dentro de Docker)
+Este repositorio contiene un **pipeline completo de trading cuantitativo**, desde la ingesta de datos financieros en bruto hasta la construcción de features, entrenamiento de modelos supervisados, selección del mejor clasificador y simulación de una estrategia basada en umbral. Todo el flujo está encapsulado en **Docker**, con servicios de Postgres, Jupyter y un Feature‑Builder modular.
 
 ---
 
-## ⚙️ 2. Variables de entorno
+## 1. Arquitectura del Proyecto
 
-Crear `.env` basado en `.env.example`:
+El proyecto se organiza en cuatro componentes principales:
+
+### **1.1. Ingesta (RAW Layer)**
+- Descarga de precios OHLCV desde Yahoo Finance vía `yfinance`.
+- Limpieza, estandarización y validación temporal.
+- Inserción en `raw.prices_daily_clean`.
+- Notebook asociado:  
+  `notebooks/01_ingesta_prices_raw.ipynb`
+
+### **1.2. Feature Engineering (Analytics Layer)**
+- Construcción de todos los features del modelo exclusivamente con *lags*, evitando leakage.
+- Ejecución vía CLI dentro de Docker:
+  - Modos: **full**, **by-date-range**.
+- Output: `analytics.daily_features`.
+
+Incluye:
+- Retornos laggeados.
+- Volatilidad.
+- Medias móviles.
+- Señales de precio derivadas (range, body, shadows) todas corregidas con lag para evitar mirar datos futuros.
+- Señales temporales: día de la semana, is_monday, is_friday, etc.
+
+### **1.3. Modelado (Machine Learning)**
+Notebook principal de modelado:
+
+`notebooks/ml_trading_classifier.ipynb`
+
+Incluye:
+- Definición del target: `target_up = close > open`.
+- Validación y balance de clases.
+- Split temporal:  
+  - Train ≤ 2023  
+  - Val = 2024  
+  - Test = 2025
+- Entrenamiento de 8 modelos:
+  - Logistic Regression  
+  - SVM  
+  - KNN  
+  - Decision Tree  
+  - Random Forest  
+  - Gradient Boosting  
+  - AdaBoost  
+  - XGBoost (si disponible)
+
+### **Modelo ganador**
+Tras comparar Accuracy, Precision, Recall, F1 y ROC‑AUC:
+
+**El modelo ganador es: _AdaBoost_**
+
+Razones:
+- Mayor **F1** en validación.
+- Comportamiento estable.
+- Mejor capacidad de discriminación (ROC‑AUC).
+
+### **Umbral óptimo**
+El modelo base usa threshold = **0.50**, que da Recall=1.0.  
+Para mejorar precisión sin destruir el recall, se recalibra el threshold usando validación:
+
+Umbral final seleccionado: **0.725**
+
+---
+
+## 2. Simulación de Estrategia
+
+Se simula una estrategia de trading tipo **long-only condicionado por probabilidad**:
+
+- Capital inicial: **USD 10,000**.
+- Se entra long solo si `prob ≥ 0.725`.
+- Se sale al día siguiente evaluando retorno real del mercado.
+
+Curva de capital final se genera en el notebook.
+
+Resultados:
+- Subida agresiva en abril (racha positiva).
+- Meses posteriores con variaciones moderadas.
+- Cierre del año ≈ **11,300 – 11,400 USD**.
+
+---
+
+## 3. API de Predicción (FastAPI)
+
+El modelo productivo se expone mediante un servicio Docker:
 
 ```
-PG_HOST=postgres
-PG_PORT=5432
-PG_DB=dm_trading_db
-PG_USER=dm_admin
-PG_PASSWORD=<contraseña_generada>
-
-TICKERS=AAPL,MSFT,GOOG
-START_DATE=2020-01-01
-END_DATE=2025-01-01
-DATA_PROVIDER=yfinance
-RUN_ID=initial_load
+docker-compose up -d --build model-api
 ```
+
+Endpoint:  
+`POST /predict`
+
+Requiere todas las columnas definidas en `feature_cols`.
+
+La API devuelve:
+- `probability`
+- `threshold` (=0.725)
+- `prediction` final
 
 ---
 
-## 🚀 3. Levantar los servicios
+## 4. Cómo ejecutar todo el pipeline
 
-```bash
+### **4.1. Levantar todos los servicios**
+```
 docker compose up -d
 ```
 
-Servicios incluidos:
-
+Incluye:
 - Postgres
-- Jupyter Notebook
-- Feature Builder CLI
-- Model API (FastAPI)
+- Jupyter
+- Feature Builder
+- Model API
 
-Acceder a Jupyter:
+### **4.2. Construir features**
+```
+docker compose run --rm feature-builder --mode full --ticker AAPL --run-id prod
+```
 
+### **4.3. Abrir Jupyter**
 http://localhost:8888/?token=admin
 
----
-
-## 📘 4. Ingesta de datos (RAW)
-
-Abrir el notebook:
-
-`notebooks/01_ingesta_prices_raw.ipynb`
-
-Este notebook:
-
-- Lee parámetros del .env
-- Descarga precios OHLCV desde Yahoo Finance
-- Estandariza columnas
-- Inserta en raw.prices_daily_clean
-- Valida fechas y conteos
+Ejecutar:
+- `01_ingesta_prices_raw.ipynb`
+- `ml_trading_classifier.ipynb`
 
 ---
 
-## 🛠️ 5. Construir analytics.daily_features
+## 5. Estructura del repositorio
 
-El CLI se ejecuta así:
-
-```bash
-docker compose run --rm feature-builder \
-  --mode full \
-  --ticker AAPL \
-  --run-id fixed_source \
-  --overwrite
 ```
-
-Modos disponibles:
-
-- full            # Recrea todo el dataset del ticker
-- by-date-range   # Procesa solo un rango de fechas
-
-Tablas generadas:
-
-- analytics.daily_features
-
-Columnas generadas incluyen:
-
-- date, ticker
-- year, month, day_of_week
-- open, high, low, close, volume
-- return_close_open
-- return_prev_close
-- volatility_n_days
-- tweet_count_lag1, sentiment_avg_lag1
-- is_monday, is_friday, is_earnings_day
-- run_id, ingested_at_utc
-
----
-
-## ✔️ 6. Validaciones requeridas para aprobar el Proyecto 6
-
-RAW:
-
-- raw.prices_daily_clean contiene la cobertura completa (2020–2024)
-- ~1258 filas por ticker
-
-ANALYTICS:
-
-- analytics.daily_features lleno usando solo el feature-builder
-- Mismos conteos que RAW
-- Sin duplicados (ticker + date)
-- run_id consistente
-
-CLI:
-
-- Corre en modo full y por rango
-
----
-
-## 🧹 7. Borrar containers (opcional)
-
-```bash
-docker compose down -v
+dm-trading-pipeline/
+│
+├── docker-compose.yml
+├── Dockerfile
+├── .env.example
+├── README.md
+│
+├── notebooks/
+│   ├── 01_ingesta_prices_raw.ipynb
+│   └── ml_trading_classifier.ipynb
+│
+├── src/
+│   └── feature_builder/
+│       ├── build_features.py
+│       └── requirements.txt
+│
+└── model-api/
+    ├── app.py
+    └── model.pkl
 ```
 
 ---
 
-## 👤 Autor
+## 6. Validaciones requeridas
 
-Paulo Cantos — Universidad San Francisco de Quito (Data Mining)
+### RAW:
+- Cobertura temporal completa.
+- Sin duplicados.
+- Tickers consistentes.
 
-## Despliegue de API y Predicción
-- Levantar la API del modelo: `docker-compose up -d --build model-api`
-- La API expone `/predict` en el puerto 8000; requiere todas las columnas de `feature_cols` del modelo.
-- Ejemplo de llamada:
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "data": [{
-      "year": 2024, "month": 12, "day_of_week": 4, "is_monday": 0, "is_friday": 1,
-      "return_prev_close_lag1": 0.001, "volatility_n_days_lag1": 0.02,
-      "open_lag1": 185.1, "high_lag1": 187.0, "low_lag1": 184.2, "close_lag1": 186.5, "volume_lag1": 81000000,
-      "return_close_open_lag1": 0.004, "return_3d_lag1": 0.006, "return_5d_lag1": 0.010, "return_10d_lag1": 0.020,
-      "ma_return_5_lag1": 0.003, "ma_5": 184.9, "ma_10": 183.7, "ma_20": 182.1, "ma_ratio_10_5": 0.994,
-      "range_lag1": 2.8, "body_lag1": 1.4, "upper_shadow_lag1": 0.5, "lower_shadow_lag1": 0.6,
-      "vol_3d_lag1": 0.008, "vol_5d_lag1": 0.009, "vol_10d_lag1": 0.011
-    }]
-  }'
-```
-- Respuesta: JSON con `probability`, `threshold` y `prediction` aplicando el umbral 0.725 del modelo.
+### Analytics:
+- Features construidos sin leakage.
+- Coincidencia 1:1 con RAW.
 
-## Simulación y Notebook de ML
-- Abrir y ejecutar de arriba a abajo `notebooks/ml_trading_classifier.ipynb` en Jupyter (servicio `jupyter`).
-- El notebook entrena múltiples modelos, selecciona AdaBoost, evalúa en test 2025 (precision/recall/ROC-AUC), ajusta umbral 0.725 y ejecuta la simulación de inversión con capital inicial USD 10,000, mostrando capital final y curva de equity.
+### ML:
+- Comparación exhaustiva de modelos.
+- Justificación del modelo ganador.
+- Evaluación en test.
+- Simulación de estrategia.
+- Documentación del proceso.
 
-## Despliegue de API y Predicción
-- Levantar la API del modelo: `docker-compose up -d --build model-api`
-- La API expone `/predict` en el puerto 8000; requiere todas las columnas de `feature_cols` del modelo.
-- Ejemplo de llamada:
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "data": [{
-      "year": 2024, "month": 12, "day_of_week": 4, "is_monday": 0, "is_friday": 1,
-      "return_prev_close_lag1": 0.001, "volatility_n_days_lag1": 0.02,
-      "open_lag1": 185.1, "high_lag1": 187.0, "low_lag1": 184.2, "close_lag1": 186.5, "volume_lag1": 81000000,
-      "return_close_open_lag1": 0.004, "return_3d_lag1": 0.006, "return_5d_lag1": 0.010, "return_10d_lag1": 0.020,
-      "ma_return_5_lag1": 0.003, "ma_5": 184.9, "ma_10": 183.7, "ma_20": 182.1, "ma_ratio_10_5": 0.994,
-      "range_lag1": 2.8, "body_lag1": 1.4, "upper_shadow_lag1": 0.5, "lower_shadow_lag1": 0.6,
-      "vol_3d_lag1": 0.008, "vol_5d_lag1": 0.009, "vol_10d_lag1": 0.011
-    }]
-  }'
-```
-- Respuesta: JSON con `probability`, `threshold` y `prediction` aplicando el umbral 0.725 del modelo.
+---
+
+## 7. Autor
+Paulo Cantos — Universidad San Francisco de Quito  
+Proyecto Final de Data Mining — 2025
