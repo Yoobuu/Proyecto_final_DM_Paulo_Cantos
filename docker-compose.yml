@@ -1,0 +1,74 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: dm_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PG_DB}
+      POSTGRES_USER: ${PG_USER}
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - dm_network
+
+  jupyter:
+    image: jupyter/base-notebook:latest
+    container_name: dm_jupyter
+    restart: unless-stopped
+    user: root
+    environment:
+      JUPYTER_TOKEN: "admin"
+      PG_HOST: ${PG_HOST}
+      PG_PORT: ${PG_PORT}
+      PG_DB: ${PG_DB}
+      PG_USER: ${PG_USER}
+      PG_PASSWORD: ${PG_PASSWORD}
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./notebooks:/home/jovyan/work
+    networks:
+      - dm_network
+
+  feature-builder:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.feature_builder
+    container_name: dm_feature_builder
+    environment:
+      PG_DB: dm_trading_db
+      PG_HOST: postgres
+      PG_PASSWORD: M9f!2pQx7R@t
+      PG_PORT: "5432"
+      PG_SCHEMA_ANALYTICS: analytics
+      PG_SCHEMA_RAW: raw
+      PG_USER: dm_admin
+
+      START_DATE: "1900-01-01"
+      END_DATE: "2100-01-01"
+    volumes:
+      - ./src/feature_builder:/app
+    networks:
+      - dm_network
+
+  model-api:
+    build:
+      context: .
+    container_name: dm_model_api
+    environment:
+      MODEL_PATH: /app/ada_model_final.pkl
+    ports:
+      - "8000:8000"
+    networks:
+      - dm_network
+
+volumes:
+  postgres_data:
+
+networks:
+  dm_network:

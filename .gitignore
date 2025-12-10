@@ -1,0 +1,19 @@
+# Env
+.env
+.env.local
+*.pyc
+__pycache__/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Docker
+*.log
+
+# Modelos exportados
+*.pkl
+*.joblib
+
+# Virtual env (si usas)
+venv/
+
